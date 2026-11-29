@@ -193,6 +193,8 @@ class VueNodeSSRRenderer {
         // Создаем данные с добавлением baseURL
         $configWithBaseURL = $config;
         $configWithBaseURL['SSR_BASE_URL'] = $this->getServerBaseURL();
+        // путь API из настройки gtsapi_api_path — для PVTables apiUrl() в Node
+        $configWithBaseURL['gtsapi_api_path'] = '/' . trim((string)$this->modx->getOption('gtsapi_api_path', null, 'gtsapi'), ' /') . '/';
         $dataPath = $tempDir . '/data.json';
         file_put_contents($dataPath, json_encode($configWithBaseURL));
         
@@ -252,6 +254,7 @@ async function renderApp() {
                     // Устанавливаем baseURL для API запросов в SSR
                     if (data.SSR_BASE_URL) {
                         globalThis.SSR_BASE_URL = data.SSR_BASE_URL;
+                        globalThis.gtsapi_api_path = data.gtsapi_api_path;
                         // console.log("SSR: Установлен baseURL:", data.SSR_BASE_URL);
                     }
                     

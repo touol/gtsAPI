@@ -7,6 +7,7 @@ return [
         'events' => [
             'OnMODXInit' => [],
             'OnHandleRequest' => [],
+            'OnLoadWebDocument' => [],
         ],
     ],
 ];

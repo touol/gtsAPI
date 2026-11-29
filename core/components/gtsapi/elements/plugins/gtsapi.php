@@ -77,10 +77,34 @@ switch ($modx->event->name) {
             }
         }
     break;
+    case 'OnLoadWebDocument':
+        // Путь API для JS страницы (PVTables apiUrl()): window.gtsapi_api_path = "/gtsapi/"
+        if ($modx->context->get('key') === 'mgr') break;
+        $gtsAPI = $modx->getService('gtsapi', 'gtsAPI',
+            $modx->getOption('gtsapi_core_path', $scriptProperties, $modx->getOption('core_path') . 'components/gtsapi/') . 'model/');
+        if ($gtsAPI instanceof gtsAPI) {
+            $modx->regClientStartupScript($gtsAPI->apiPathScript(), true);
+        }
+        break;
     case 'OnHandleRequest':
         $uri = explode('?',$_SERVER['REQUEST_URI']);
         $uri = explode('/',$uri[0]);
-        if($uri[1] == 'api'){
+        // Путь API — настройка gtsapi_api_path (по умолчанию «gtsapi»; до gtsAPI 2.0.0 был «api»)
+        $apiSegment = trim((string)$modx->getOption('gtsapi_api_path', null, 'gtsapi'), " /");
+        if ($apiSegment === '' || strpos($apiSegment, '/') !== false) $apiSegment = 'gtsapi';
+        // Адрес, который не зависит от настройки: внешнее приложение знает только сайт и спрашивает
+        // путь API запросом GET <сайт>/?gtsapi_api_path → {"api_path":"/gtsapi/"}. Корень с параметром
+        // всегда доходит до index.php (/.well-known/ Apache и nginx часто отдают статикой).
+        // Ответ не JSON (страница сайта) — сайт на gtsAPI < 2.0.0, путь «/api/».
+        if (isset($_GET['gtsapi_api_path']) && count($uri) === 2 && $uri[1] === '') {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Access-Control-Allow-Origin: *');
+            header('Cache-Control: max-age=300');
+            exit(json_encode([
+                'api_path' => rtrim((string)$modx->getOption('base_url', null, '/'), '/') . '/' . $apiSegment . '/',
+            ], JSON_UNESCAPED_SLASHES));
+        }
+        if(isset($uri[1]) && $uri[1] === $apiSegment){
             // Перехват ФАТАЛЬНЫХ ошибок (исчерпание памяти, max_execution_time,
             // parse) — try/catch их НЕ ловит. Пишем в лог, чтобы найти источник 500.
             register_shutdown_function(function() use ($modx, $uri) {

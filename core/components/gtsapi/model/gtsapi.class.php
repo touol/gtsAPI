@@ -191,6 +191,29 @@ class gtsAPI
         }
     }
 
+    /**
+     * Сегмент пути API из настройки gtsapi_api_path («gtsapi»). Один сегмент: слеши срезаются,
+     * пустое значение — умолчание. Плагин сравнивает с ним первый сегмент URL.
+     */
+    public static function apiPathSegment($modx)
+    {
+        $p = trim((string)$modx->getOption('gtsapi_api_path', null, 'gtsapi'), " /");
+        if ($p === '' || strpos($p, '/') !== false) $p = 'gtsapi';
+        return $p;
+    }
+
+    /** Путь API для страницы: «/gtsapi/» (с base_url сайта). */
+    public function apiPath()
+    {
+        return rtrim((string)$this->modx->getOption('base_url', null, '/'), '/') . '/' . self::apiPathSegment($this->modx) . '/';
+    }
+
+    /** Скрипт для страницы: window.gtsapi_api_path. Ставит плагин (OnLoadWebDocument) и admin.php. */
+    public function apiPathScript()
+    {
+        return '<script>window.gtsapi_api_path = ' . json_encode($this->apiPath(), JSON_UNESCAPED_SLASHES) . ';</script>';
+    }
+
     /** Глубина вложенных route(): 0 — запрос браузера, >0 — компонент вызвал таблицу из PHP. */
     protected static $routeDepth = 0;
 
@@ -214,10 +237,9 @@ class gtsAPI
     }
 
     protected function routeDispatch($uri, $method, $request){
-        if($uri[1] != 'api'){
-            header('HTTP/1.1 404 Not found');
-            return $this->error("Not api request! 0");
-        }
+        // Первый сегмент ($uri[1]) — путь API — проверяет плагин по настройке gtsapi_api_path.
+        // Здесь не проверяем: компоненты вызывают route(['', 'api', 'Таблица']) из PHP,
+        // и для них этот сегмент ничего не значит.
         if(!isset($uri[2])){
             header('HTTP/1.1 404 Not found');
             return $this->error("Not set api rule!");

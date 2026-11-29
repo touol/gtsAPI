@@ -80,7 +80,9 @@ if (!$body && !$errors) {
 
 // Сниппеты регистрируют стили и скрипты в modX; в обычной странице их
 // подставляет шаблон, здесь собираем сами.
-$startup = implode("\n", $modx->sjscripts);
+// Путь API для PVTables (на обычной странице его выводит плагин в OnLoadWebDocument)
+$gtsAPI = $modx->getService('gtsapi', 'gtsAPI', MODX_CORE_PATH . 'components/gtsapi/model/');
+$startup = ($gtsAPI instanceof gtsAPI ? $gtsAPI->apiPathScript() . "\n" : '') . implode("\n", $modx->sjscripts);
 $scripts = implode("\n", $modx->jscripts);
 
 ?><!doctype html>

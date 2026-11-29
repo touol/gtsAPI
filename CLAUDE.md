@@ -2,17 +2,19 @@
 
 ## Роль
 
-Ядро gtsERP. Предоставляет REST API для всех компонентов системы. Перехватывает запросы к `/api/*` и маршрутизирует к нужному контроллеру.
+Ядро gtsERP. Предоставляет REST API для всех компонентов системы. Перехватывает запросы к `/<gtsapi_api_path>/*` (по умолчанию `/gtsapi/*`, до 2.0.0 — `/api/*`) и маршрутизирует к нужному контроллеру.
+
+**Путь API — настройка `gtsapi_api_path`.** Плагин выводит его на страницу: `window.gtsapi_api_path = "/gtsapi/"`. В JS адреса строить только через PVTables `apiUrl('Таблица')` (или `apiCtor`), `/api/` не писать. Из PHP — `$gtsAPI->apiPath()`; внутренний вызов `route(['', 'api', 'Таблица'], ...)` первый сегмент не проверяет. Внешнее приложение (знает только адрес сайта) спрашивает путь: `GET <сайт>/?gtsapi_api_path` → `{"api_path":"/gtsapi/"}`; ответ не JSON — сайт на gtsAPI < 2.0.0, путь `/api/`.
 
 ## Архитектура
 
 ### Маршрутизация
 
 ```
-/api/{tableName}/{id} → Plugin (OnHandleRequest) → gtsAPI::route() → Controller
+/gtsapi/{tableName}/{id} → Plugin (OnHandleRequest) → gtsAPI::route() → Controller
 ```
 
-1. Plugin `elements/plugins/gtsapi.php` перехватывает `/api/*`
+1. Plugin `elements/plugins/gtsapi.php` перехватывает `/<gtsapi_api_path>/*`
 2. `gtsAPI::route()` ищет `gtsAPITable` или `gtsAPIRule` по имени
 3. Выбирает контроллер по типу таблицы
 
@@ -65,11 +67,11 @@
 ## REST API
 
 ```
-GET    /api/{table}        → read (список)
-GET    /api/{table}/{id}   → get (одна запись)
-PUT    /api/{table}        → create
-POST   /api/{table}/{id}   → update
-DELETE /api/{table}        → delete
+GET    /gtsapi/{table}        → read (список)
+GET    /gtsapi/{table}/{id}   → get (одна запись)
+PUT    /gtsapi/{table}        → create
+POST   /gtsapi/{table}/{id}   → update
+DELETE /gtsapi/{table}        → delete
 ```
 
 ## Справочные данные пакета (data.js)

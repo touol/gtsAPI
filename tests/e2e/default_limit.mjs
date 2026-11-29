@@ -6,6 +6,8 @@
 import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
+// путь API gtsAPI (настройка gtsapi_api_path сайта)
+const API = '/' + (process.env.GTSAPI_PATH || 'gtsapi') + '/'
 
 const vkExtras = 'V:/OSPanel/home/modx.pl/public/Extras'
 const env = Object.fromEntries(fs.readFileSync(path.join(vkExtras, '.claude/ai_user.env'), 'utf8')
@@ -26,7 +28,7 @@ await page.waitForSelector('input[name="username"]', { state: 'detached', timeou
 const errs = []
 const check = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) errs.push(msg) }
 const options = async table => {
-  const r = await page.request.post(`${base}/api/${table}/?api_action=options`, { data: {} })
+  const r = await page.request.post(`${base}${API}${table}/?api_action=options`, { data: {} })
   try { return await r.json() } catch { return {} }
 }
 const o = await options(noLimitTable)
@@ -35,7 +37,7 @@ check(o.success && +o.data?.limit === 100, `${noLimitTable} (без limit в к�
 // страница: строк на первой странице больше 10 (виртуализатор рисует видимые — окно высокое)
 let total = 0
 page.on('response', async r => {
-  if (/api_action=read|\/api\//.test(r.url()) && r.request().method() === 'POST') {
+  if ((/api_action=read/.test(r.url()) || r.url().includes(API)) && r.request().method() === 'POST') {
     try { const j = await r.json(); if (j?.data?.total) total = Math.max(total, +j.data.total) } catch {}
   }
 })
