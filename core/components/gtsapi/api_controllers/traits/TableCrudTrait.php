@@ -267,6 +267,7 @@ trait TableCrudTrait
             unset($request['filters']['insert_menu_id']);
         }
         $default = $this->replaceInsertMenuIdInArray($default, $insert_menu_id);
+        $default = $this->treeParentWhere($rule, $request, $default);
         if (!empty($request['filters'])) {
             if (empty($default['where'])) $default['where'] = [];
             $default['where'] = array_merge($default['where'], $this->aplyFilters($rule, $request['filters']));
@@ -276,7 +277,8 @@ trait TableCrudTrait
         }
         $default['decodeJSON'] = 1;
         if (!empty($request['ids'])) {
-            $default['where']["{$rule['class']}.id:IN"] = explode(',', $request['ids']);
+            // ids — строка «1,2,3» (интерфейс) или массив (чат ИИ, read_rows).
+            $default['where']["{$rule['class']}.id:IN"] = is_array($request['ids']) ? array_map('intval', $request['ids']) : explode(',', $request['ids']);
         }
         if (isset($request['limit'])) {
             $default['limit'] = $request['limit'];
@@ -512,6 +514,42 @@ trait TableCrudTrait
         // действия-ссылки строки (actions.*.link): готовые адреса в rows[i].gtsapi_links
         $this->addRowLinks($rule, $out);
         return $this->success('', $out);
+    }
+
+    /**
+     * Таблица-дерево (table_tree): условие на родителя из query.where
+     * (обычно parent_id = 0 - «только корневые») снимается, когда запрос сам
+     * говорит, чьих детей ему нужно: фильтр по полю родителя в ЛЮБОМ виде
+     * (равно, список, больше) или конкретные ids.
+     *
+     * ⚠️ Раньше его перекрывал только фильтр «равно»: ключ совпадал, и
+     * array_merge подменял значение. Интерфейс так и раскрывает строку, а
+     * чат ИИ спрашивал детей нескольких строк списком («parent_id in [...]») или
+     * «parent_id > 0» - и получал пусто: оба условия складывались через И с
+     * parent_id = 0. Остальные условия конфига (например raschet_id) остаются.
+     */
+    protected function treeParentWhere($rule, $request, $default)
+    {
+        if (empty($rule['properties']['table_tree']['parentIdField']) || empty($default['where']) || !is_array($default['where'])) {
+            return $default;
+        }
+        $parent = $rule['properties']['table_tree']['parentIdField'];
+        $bare = function ($key) {
+            $key = explode(':', (string)$key)[0];
+            $dot = strrpos($key, '.');
+            return $dot === false ? $key : substr($key, $dot + 1);
+        };
+
+        $asks = !empty($request['ids']);
+        foreach ((array)($request['filters'] ?? []) as $field => $f) {
+            if ($bare($field) === $parent) { $asks = true; break; }
+        }
+        if (!$asks) return $default;
+
+        foreach (array_keys($default['where']) as $k) {
+            if (!is_int($k) && $bare($k) === $parent) unset($default['where'][$k]);
+        }
+        return $default;
     }
 
     /**

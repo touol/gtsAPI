@@ -25,7 +25,11 @@ trait TableFilterTrait
         // для них ранний выход по пустому value пропускаем.
         $valuelessModes = ['isEmpty', 'isNotEmpty'];
         $matchModeEarly = isset($filter['matchMode']) ? $filter['matchMode'] : 'equals';
-        if (!in_array($matchModeEarly, $valuelessModes) && $filter['value'] == null) return $where;
+        // ⚠️ Строго: пустое - только null, '' и []. Было «== null», а в PHP
+        // 0 == null и false == null - фильтры «parent_id > 0», «= 0», «галочка:
+        // нет» молча выбрасывались, и возвращалось всё (2.0.2).
+        $v = isset($filter['value']) ? $filter['value'] : null;
+        if (!in_array($matchModeEarly, $valuelessModes) && ($v === null || $v === '' || $v === [])) return $where;
 
         // Проверяем, есть ли поле в select запроса
         $fieldExistsInSelect = false;
