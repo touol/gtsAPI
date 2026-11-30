@@ -50,6 +50,23 @@ if (!function_exists('_normHostRes')) {
     }
 }
 
+if (!function_exists('_loadResNoAcl')) {
+    /**
+     * Ресурс без проверки прав. getObject('modResource') в MODX 2 проверяет право load по группам ресурсов
+     * (modAccessibleObject::load): при установке пакета запросом (/gtsapi/package, контекст web, пользователь
+     * токена) закрытый группами раздел «не находился» — резолвер создавал дубль (modx28: admin/craft/,
+     * 30.11.2026) и не видел родителя по parent_setting. xPDOObject::load — та же загрузка, без ACL.
+     */
+    function _loadResNoAcl($modx, $criteria)
+    {
+        // MODX 3: xPDO\Om\xPDOObject и MODX\Revolution\modResource; MODX 2: старые имена
+        $base = class_exists('xPDO\Om\xPDOObject') ? 'xPDO\Om\xPDOObject' : 'xPDOObject';
+        $cls = class_exists('MODX\Revolution\modResource') ? 'MODX\Revolution\modResource' : 'modResource';
+        $o = $base::load($modx, $cls, $criteria, false);
+        return $o ?: null;
+    }
+}
+
 if (!function_exists('_pickSiteResources')) {
     /**
      * Выбор блока конфигурации под текущий сайт.
@@ -139,6 +156,7 @@ if (!function_exists('_resolveParentRes')) {
      *
      *   parent_setting — имя системной настройки с id родителя (приоритет)
      *   parent_alias   — искать родителя по алиасу в этом контексте
+     *   parent_uri     — по адресу (uri, напр. 'logistika/'): когда алиас в контексте не уникален
      *   иначе          — корень (0)
      *
      * Настройку читаем getObject'ом, а не getOption: при install кэш настроек холодный.
@@ -152,12 +170,18 @@ if (!function_exists('_resolveParentRes')) {
         if (!empty($data['parent_setting'])) {
             $s = $modx->getObject('modSystemSetting', ['key' => $data['parent_setting']]);
             $pid = $s ? (int)$s->get('value') : 0;
-            if ($pid > 0 && $modx->getObject('modResource', $pid)) {
+            if ($pid > 0 && _loadResNoAcl($modx, $pid)) {
                 return $pid;
             }
         }
+        if (!empty($data['parent_uri'])) {
+            $p = _loadResNoAcl($modx, ['uri' => $data['parent_uri'], 'context_key' => $contextKey]);
+            if ($p) {
+                return (int)$p->get('id');
+            }
+        }
         if (!empty($data['parent_alias'])) {
-            $p = $modx->getObject('modResource', [
+            $p = _loadResNoAcl($modx, [
                 'alias' => $data['parent_alias'],
                 'context_key' => $contextKey,
             ]);
@@ -192,11 +216,11 @@ if (!function_exists('_addResource')) {
         $id = $setting ? (int)$setting->get('value') : 0;
         $new = false;
 
-        $resource = $id ? $modx->getObject('modResource', $id) : null;
+        $resource = $id ? _loadResNoAcl($modx, $id) : null;
         // Fallback: настройка пуста/битая → найти существующий ресурс по parent+alias
         // и переиспользовать (не создавать новый). Делает дубли невозможными.
         if (!$resource && !empty($data['alias'])) {
-            $found = $modx->getObject('modResource', ['parent' => (int)$parent, 'alias' => $data['alias']]);
+            $found = _loadResNoAcl($modx, ['parent' => (int)$parent, 'alias' => $data['alias']]);
             if ($found) {
                 if ($setting) {
                     // Настройка пакета есть → ресурс наш, просто id в ней устарел.
@@ -376,7 +400,7 @@ switch ($options[xPDOTransport::PACKAGE_ACTION]) {
                     foreach ($items as $alias => $item) {
                         $item['alias'] = $alias;
                         $item['context_key'] = $context;
-                        // Родитель верхнего уровня: parent_setting → parent_alias → корень
+                        // Родитель верхнего уровня: parent → parent_setting → parent_uri → parent_alias → корень
                         $parent = _resolveParentRes($modx, $item, $context);
                         _addResource($modx, $item, $alias, $parent, $packageName);
                     }
