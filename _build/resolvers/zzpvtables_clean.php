@@ -90,6 +90,19 @@ while ($file = array_shift($toScan)) {
 $removed = 0;
 $bytes   = 0;
 
+// ⚠️ Лишний файл удаляем не сразу, а через 3 дня после того, как он стал
+// лишним. Вкладка, открытая ДО выкладки, работает на старом index-*.js и
+// подгружает его ленивые куски (отрисовка ответа чата ИИ - preview-*.js) по
+// старым именам. Удалённый сразу кусок давал 404, и ответы чата не было видно,
+// пока человек не обновит страницу (01.12.2026, modx28). Когда файл стал
+// лишним - помним в .stale.json: время изменения тут не поможет, у старой
+// сборки оно давнее.
+$staleFile = $dir . '.stale.json';
+$stale = is_file($staleFile) ? (array)json_decode((string)file_get_contents($staleFile), true) : [];
+$graceDays = 3;
+$now = time();
+$nextStale = [];
+
 foreach ((array)scandir($dir) as $file) {
     if ($file === '.' || $file === '..' || isset($keep[$file])) {
         continue;
@@ -104,12 +117,20 @@ foreach ((array)scandir($dir) as $file) {
         continue;
     }
 
+    $since = isset($stale[$file]) ? (int)$stale[$file] : $now;
+    if ($now - $since < $graceDays * 86400) {
+        $nextStale[$file] = $since;
+        continue;
+    }
     $size = filesize($path);
     if (@unlink($path)) {
         $removed++;
         $bytes += $size;
+    } else {
+        $nextStale[$file] = $since;
     }
 }
+@file_put_contents($staleFile, json_encode($nextStale));
 
 if ($removed > 0) {
     $modx->log(modX::LOG_LEVEL_INFO, '[gtsapi] чистка pvtables: удалено ' . $removed
