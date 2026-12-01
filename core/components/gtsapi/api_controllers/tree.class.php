@@ -109,6 +109,14 @@ class treeAPIController{
         }else{
             $rule['properties'] = [];
         }
+        // Как у таблиц (table.class): плагины правят $rule дерева — другой пакет добавляет вкладки узлу
+        // (nodeclick), базовый пакет дерева о нём не знает (2.0.6: вкладки подотчёта у сотрудника OrgStructure)
+        $this->modx->invokeEvent('gtsAPIRunTriggers', [
+            'class' => $rule['class'],
+            'rule' => &$rule,
+            'request' => $request,
+            'trigger' => 'gtsapi_rule',
+        ]);
         // batch_id в лог: дерево пишет его так же, как обычные таблицы.
         $this->pickBatchId($request);
         // $this->modx->log(1,"route_post ".print_r($rule['properties'],1).print_r($request,1));
