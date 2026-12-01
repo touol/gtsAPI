@@ -31,7 +31,9 @@ if ($modx->getOption('gtsapi_theme_auto', null, true)
     $modx->runSnippet('gtsTheme', ['widget' => 0]);
 }
 
-    $assets_gtsapi_url = $http1.'://'.$modx->getOption('http_host').$modx->getOption('assets_url').'components/gtsapi/';
+    // от корня сайта, без схемы и хоста: страница кэшируется, а у сайта бывает несколько адресов (дев modx.pl и
+    // dev.vk-24.ru по https) — с хостом в кэш попадал адрес первого открывшего, у остальных скрипты не грузились
+    $assets_gtsapi_url = $modx->getOption('assets_url').'components/gtsapi/';
     $imports = [];
     if($load_vue = $modx->getOption('gtsapi_load_vue',null,true)){
         // Сборка Vue: prod (147 КБ) или dev (478 КБ, с предупреждениями в консоли).
