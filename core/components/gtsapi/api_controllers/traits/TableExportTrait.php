@@ -564,8 +564,9 @@ trait TableExportTrait
             $isVirtual = isset($request['is_virtual']) ? (int)$request['is_virtual'] : 0;
 
             if ($isVirtual === 1) {
-                // Возвращаем HTML в браузер для генерации PDF
-                return $this->success('print', ['html' => $html]);
+                // Возвращаем HTML в браузер для генерации PDF; layout — выбранный лист (при auto — для документа из
+                // нескольких таблиц: один лист на всех, см. gtsCraft::printTablesHtml)
+                return $this->success('print', ['html' => $html, 'layout' => $this->lastPrintLayout ?? null]);
             } else {
                 // Печатаем через PVPrint
                 $PVPrint = $this->modx->getService('PVPrint', 'PVPrint',
@@ -671,83 +672,215 @@ trait TableExportTrait
             $html .= '</div>';
         }
         
-        // Таблица с данными
-        $html .= '<table>';
-        $html .= '<thead><tr>';
-        
+        // Значения ячеек — текстом (подписи автокомплитов — без тегов чанка), по ним считается вёрстка листа
+        $cells = [];
+        foreach ($rows as $ri => $row) {
+            foreach ($headers as $ci => $header) {
+                $cells[$ri][$ci] = $this->printCellValue($header, $row, $autocompletes);
+            }
+        }
+        $layout = $this->printLayout($headers, $cells, $request);
+        $this->lastPrintLayout = ['orientation' => $layout['orientation'], 'font' => $layout['font']];
+
+        // Таблица с данными: ширины столбцов в мм под лист (printLayout), а не на усмотрение движка PDF
+        $html .= '<style>' . $layout['css'] . '</style>';
+        $html .= '<table class="gts-print-table"><colgroup>';
+        foreach ($layout['widths'] as $w) $html .= '<col style="width:' . $w . 'mm">';
+        $html .= '</colgroup><thead><tr>';
         foreach ($headers as $header) {
             $colClass = 'col-' . htmlspecialchars($header['field'] ?? '');
             $html .= '<th class="' . $colClass . '">' . htmlspecialchars($header['label']) . '</th>';
         }
-        
         $html .= '</tr></thead><tbody>';
-        
-        foreach ($rows as $row) {
+        foreach ($cells as $rowCells) {
             $html .= '<tr>';
-            
-            foreach ($headers as $header) {
-                $value = '';
-                
-                switch ($header['type']) {
-                    case 'autocomplete':
-                        $fieldName = $header['field'];
-                        $fieldValue = $row[$fieldName] ?? '';
-                        
-                        if (!empty($fieldValue) && isset($autocompletes[$fieldName])) {
-                            foreach ($autocompletes[$fieldName]['rows'] as $autocompleteRow) {
-                                if ($autocompleteRow['id'] == $fieldValue) {
-                                    $value = $autocompleteRow['content'] ?? $autocompleteRow['name'] ?? $autocompleteRow['title'] ?? $fieldValue;
-                                    break;
-                                }
-                            }
-                        }
-                        break;
-                        
-                    case 'multiautocomplete':
-                        $searchField = $header['search_field'];
-                        $parentField = $header['parent_field'];
-                        $value = $row[$searchField] ?? '';
-
-                        if (!empty($value) && isset($autocompletes[$parentField]['searchFields'][$searchField])) {
-                            foreach ($autocompletes[$parentField]['searchFields'][$searchField]['rows'] as $autocompleteRow) {
-                                if ($autocompleteRow['id'] == $value) {
-                                    $value = $autocompleteRow['content'] ?? $autocompleteRow['name'] ?? $autocompleteRow['title'] ?? $value;
-                                    break;
-                                }
-                            }
-                        }
-                        break;
-
-                    case 'html':
-                        $value = $this->htmlToPlainText($row[$header['field']] ?? '');
-                        break;
-
-                    case 'decimal':
-                        $raw = $row[$header['field']] ?? '';
-                        if ($raw === '' || $raw === null) {
-                            $value = '';
-                        } else {
-                            $digits = (int)($header['config']['FractionDigits'] ?? 2);
-                            $value = number_format((float)$raw, $digits, '.', '');
-                        }
-                        break;
-
-                    default:
-                        $value = $row[$header['field']] ?? '';
-                        break;
-                }
-
-                $colClass = 'col-' . htmlspecialchars($header['field'] ?? '');
-                $html .= '<td class="' . $colClass . '">' . htmlspecialchars($value) . '</td>';
+            foreach ($headers as $ci => $header) {
+                $colClass = 'col-' . htmlspecialchars($header['field'] ?? '') . ($layout['short'][$ci] ? ' pt-short' : ' pt-text');
+                $html .= '<td class="' . $colClass . '">' . nl2br(htmlspecialchars($rowCells[$ci])) . '</td>';
             }
-            
             $html .= '</tr>';
         }
-        
         $html .= '</tbody></table>';
         if (!isset($request['no_html_tag'])) $html .= '</body></html>';
 
         return $html;
+    }
+
+    /** Лист последней собранной таблицы печати (orientation, font) — для ответа print. */
+    protected $lastPrintLayout = null;
+
+    /** Значение ячейки печати текстом. */
+    protected function printCellValue($header, $row, $autocompletes)
+    {
+        switch ($header['type']) {
+            case 'autocomplete':
+                $fieldName = $header['field'];
+                $fieldValue = $row[$fieldName] ?? '';
+                if (!empty($fieldValue) && isset($autocompletes[$fieldName]['rows'])) {
+                    foreach ($autocompletes[$fieldName]['rows'] as $ac) {
+                        if ($ac['id'] == $fieldValue) {
+                            return $this->htmlToInlineText($ac['content'] ?? $ac['name'] ?? $ac['title'] ?? $fieldValue);
+                        }
+                    }
+                }
+                return '';
+            case 'multiautocomplete':
+                $searchField = $header['search_field'];
+                $parentField = $header['parent_field'];
+                $value = $row[$searchField] ?? '';
+                if (!empty($value) && isset($autocompletes[$parentField]['searchFields'][$searchField]['rows'])) {
+                    foreach ($autocompletes[$parentField]['searchFields'][$searchField]['rows'] as $ac) {
+                        if ($ac['id'] == $value) return $this->htmlToInlineText($ac['content'] ?? $ac['name'] ?? $ac['title'] ?? $value);
+                    }
+                }
+                return (string)$value;
+            case 'html':
+                return $this->htmlToPlainText($row[$header['field']] ?? '');
+            case 'decimal':
+                $raw = $row[$header['field']] ?? '';
+                if ($raw === '' || $raw === null) return '';
+                return number_format((float)$raw, (int)($header['config']['FractionDigits'] ?? 2), '.', '');
+            default:
+                $v = $row[$header['field']] ?? '';
+                return is_scalar($v) ? (string)$v : '';
+        }
+    }
+
+    /**
+     * Вёрстка таблицы печати под лист (03.12.2026): один и тот же HTML для PDF в браузере и прямой печати.
+     *  - лист: A4/A3, книжный / альбомный / auto (printOptions.orientation; auto — книжный, если таблица влезает
+     *    шрифтом от 9px, иначе альбомный), поля 10 мм; в HTML — @page, принт-сервер берёт лист из него;
+     *  - ширины столбцов в мм по данным: короткие (числа, коды, до 14 знаков) — без переноса по своей ширине,
+     *    текстовые — делят остаток по длине текста, не уже самого длинного слова (до 15 знаков) и 8 знаков —
+     *    столбца «в одну букву» нет;
+     *  - не влезает — шрифт 11 → 7px; совсем не влезает — ширины сжимаются пропорционально, перенос всем.
+     * Ручная подстройка поля: config.print_width (мм) — ширина столбца, config.print_wrap — текстовый (с переносом).
+     * @return array ['css' => …, 'widths' => [мм по столбцам], 'short' => [bool], 'orientation', 'font']
+     */
+    protected function printLayout(array $headers, array $cells, array $request)
+    {
+        $opts = (array)($request['printOptions'] ?? $request['print_options'] ?? []);
+        $format = strtoupper((string)($opts['format'] ?? 'A4')) === 'A3' ? 'A3' : 'A4';
+        $orient = in_array($opts['orientation'] ?? '', ['portrait', 'landscape', 'auto'], true) ? $opts['orientation'] : 'portrait';
+        $margin = 10;
+        $sizes = ['A4' => [210, 297], 'A3' => [297, 420]];
+        $len = function ($s) { return function_exists('mb_strlen') ? mb_strlen($s, 'UTF-8') : strlen($s); };
+        // ширина текста в em (Arial): заглавные и цифры шире строчных, пробел и знаки уже, жирный шире
+        $em = function ($s, $bold = false) {
+            $w = 0;
+            foreach (preg_split('//u', (string)$s, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
+                if ($ch === ' ') $w += 0.28;
+                elseif (preg_match('/[\p{Lu}\p{N}]/u', $ch)) $w += 0.7;
+                elseif (preg_match('/[\p{L}]/u', $ch)) $w += 0.58;
+                else $w += 0.33;
+            }
+            return $bold ? $w * 1.12 : $w;
+        };
+        $words = function ($s) { return preg_split('/[\s\/,;]+/u', (string)$s, -1, PREG_SPLIT_NO_EMPTY); };
+
+        // мера столбцов в em
+        $cols = [];
+        foreach ($headers as $ci => $h) {
+            $maxLineEm = 0; $maxWordEm = 0; $maxLine = 0;
+            foreach ($cells as $rc) {
+                $v = (string)($rc[$ci] ?? '');
+                if ($v === '') continue;
+                foreach (preg_split('/\n/u', $v) as $line) {
+                    $maxLine = max($maxLine, $len($line));
+                    $maxLineEm = max($maxLineEm, $em($line));
+                }
+                foreach ($words($v) as $wd) $maxWordEm = max($maxWordEm, $em($wd));
+            }
+            $cfg = $h['config'] ?? [];
+            // шапка переносится по словам, но не внутри слова: столбец не уже её самого длинного слова (до 7em)
+            $hWordEm = 0;
+            foreach ($words($h['label'] ?? '') as $wd) $hWordEm = max($hWordEm, min(7, $em($wd, true)));
+            $short = empty($cfg['print_wrap']) && $maxLine <= 14;
+            $cols[$ci] = [
+                'short' => $short,
+                'fixed' => isset($cfg['print_width']) ? (float)$cfg['print_width'] : 0,
+                'need' => $short ? max($maxLineEm, $hWordEm, 1.2) : 0,
+                'min' => $short ? 0 : max(4.5, min(8.5, $maxWordEm), $hWordEm),
+                'want' => $short ? 0 : max(4.5, min(25, $maxLineEm), $hWordEm),
+            ];
+        }
+
+        // em → мм: размер шрифта px × 0.2646; поля ячейки 2×3px + рамка; запас 3% на округления движка
+        $mm = function ($ems, $font) { return $ems * $font * 0.2646 * 1.03 + 7 * 0.2646; };
+        $fit = function ($W, $font) use ($cols, $mm) {
+            $sum = 0;
+            foreach ($cols as $c) $sum += $c['fixed'] ?: $mm($c['short'] ? $c['need'] : $c['min'], $font);
+            return $sum <= $W;
+        };
+        $tries = [];
+        if ($orient === 'auto') {
+            foreach ([11, 10, 9] as $f) $tries[] = ['portrait', $f];
+            foreach ([11, 10, 9, 8, 7] as $f) $tries[] = ['landscape', $f];
+        } else {
+            foreach ([11, 10, 9, 8, 7] as $f) $tries[] = [$orient, $f];
+        }
+        $shareK = (float)($request['print_share'] ?? 1);
+        if (!($shareK > 0 && $shareK < 1)) $shareK = 1;
+        $pageW = function ($o) use ($sizes, $format, $margin, $shareK) {
+            return (($o === 'landscape' ? $sizes[$format][1] : $sizes[$format][0]) - 2 * $margin) * $shareK;
+        };
+        $pick = null;
+        foreach ($tries as $t) {
+            if ($fit($pageW($t[0]), $t[1])) { $pick = $t; break; }
+        }
+        $squeeze = false;
+        if (!$pick) { $pick = end($tries); $squeeze = true; }
+        $orientation = $pick[0];
+        $font = $pick[1];
+        // print_share — доля ширины листа (таблицы рядом, напр. «Фланцы» | «Рейки» — 0.48): pageW уже с ней
+        $W = round($pageW($orientation), 1);
+
+        // ширины: короткие и заданные — своя, текстовые — минимум + остаток по «хочу», затем пропорционально
+        $w = []; $textIdx = [];
+        foreach ($cols as $ci => $c) {
+            if ($c['fixed']) $w[$ci] = $c['fixed'];
+            elseif ($c['short']) $w[$ci] = $mm($c['need'], $font);
+            else { $w[$ci] = $mm($c['min'], $font); $textIdx[] = $ci; }
+        }
+        $free = $W - array_sum($w);
+        if ($free > 0 && $textIdx) {
+            $gap = [];
+            foreach ($textIdx as $ci) $gap[$ci] = max(0, $mm($cols[$ci]['want'], $font) - $w[$ci]);
+            $gapSum = array_sum($gap);
+            if ($gapSum > 0) {
+                $k = min(1, $free / $gapSum);
+                foreach ($gap as $ci => $g) $w[$ci] += $g * $k;
+                $free -= $gapSum * $k;
+            }
+            if ($free > 0.5) {
+                $base = 0;
+                foreach ($textIdx as $ci) $base += $w[$ci];
+                foreach ($textIdx as $ci) $w[$ci] += $free * $w[$ci] / $base;
+                $free = 0;
+            }
+        }
+        $total = array_sum($w);
+        if ($total > 0 && ($free > 0.5 || $total > $W)) {
+            // нет текстовых столбцов (остаток — всем) или не влезло вовсе — масштаб под ширину листа
+            foreach ($w as $ci => $x) $w[$ci] = $x * $W / $total;
+        }
+        $widths = []; $short = [];
+        foreach ($headers as $ci => $h) {
+            $widths[] = round($w[$ci], 1);
+            $short[] = $cols[$ci]['short'] && !$squeeze;
+        }
+
+        $css = "@page { size: {$format} {$orientation}; margin: {$margin}mm; }"
+            . ' body { margin: 0; }'
+            . " .gts-print-table { table-layout: fixed; width: {$W}mm; border-collapse: collapse; font-size: {$font}px; margin-top: 6px; }"
+            . ' .gts-print-table th, .gts-print-table td { border: 1px solid #000; padding: 2px 3px; text-align: left; vertical-align: top;'
+            . ' white-space: normal; overflow-wrap: break-word; word-break: normal; color: #000; background: #fff; }'
+            . ' .gts-print-table th { font-weight: bold; }'
+            // короткие — по своей ширине (обычно в строку); если движок посчитал шире — перенос по пробелу, не обрезка
+            . ' .gts-print-table td.pt-short { white-space: normal; }'
+            . ' .gts-print-table thead { display: table-header-group; }'
+            . ' .gts-print-table tr { page-break-inside: avoid; break-inside: avoid; }';
+        return ['css' => $css, 'widths' => $widths, 'short' => $short, 'orientation' => $orientation, 'font' => $font];
     }
 
     /**
