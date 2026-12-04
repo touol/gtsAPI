@@ -812,12 +812,16 @@ trait TableExportTrait
             foreach ($cols as $c) $sum += $c['fixed'] ?: $mm($c['short'] ? $c['need'] : $c['min'], $font);
             return $sum <= $W;
         };
+        // print_font_max — верхний предел шрифта таблицы, px (2.0.8; по умолчанию 11, до 16): крупнее печатать таблицы,
+        // где цеху мелко (gtsCraft: «Фланцы», «Воздуховоды» — 14); берётся самый крупный, при котором влезает в лист
+        $fMax = (int)($request['print_font_max'] ?? 11);
+        $fMax = $fMax >= 7 && $fMax <= 16 ? $fMax : 11;
         $tries = [];
         if ($orient === 'auto') {
-            foreach ([11, 10, 9] as $f) $tries[] = ['portrait', $f];
-            foreach ([11, 10, 9, 8, 7] as $f) $tries[] = ['landscape', $f];
+            for ($f = $fMax; $f >= 9; $f--) $tries[] = ['portrait', $f];
+            for ($f = $fMax; $f >= 7; $f--) $tries[] = ['landscape', $f];
         } else {
-            foreach ([11, 10, 9, 8, 7] as $f) $tries[] = [$orient, $f];
+            for ($f = $fMax; $f >= 7; $f--) $tries[] = [$orient, $f];
         }
         $shareK = (float)($request['print_share'] ?? 1);
         if (!($shareK > 0 && $shareK < 1)) $shareK = 1;
