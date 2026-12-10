@@ -20,8 +20,9 @@ class jsonTableAPIController extends tableAPIController{
             $rows0 = $rows2 = $resp['data']['json'];
             $keys = [];
             if(!empty($rule['properties']['json_path']['key'])){
-                $key_path = $this->replaceKeyPlaceholders($rule['properties']['json_path']['key'], $request);
-                $keys = explode('.', $key_path);
+                $keys = array_map(function($key) use ($request){
+                    return $this->replaceKeyPlaceholders($key, $request);
+                }, explode('.', $rule['properties']['json_path']['key']));
                 foreach($keys as $key){
                     if(isset($rows0[$key]) and !empty($rows0[$key])){
                         $rows0 = $rows0[$key];
@@ -78,8 +79,9 @@ class jsonTableAPIController extends tableAPIController{
         $rows0 = $rows2 = $resp['data']['json'];
         $keys = [];
         if(!empty($rule['properties']['json_path']['key'])){
-            $key_path = $this->replaceKeyPlaceholders($rule['properties']['json_path']['key'], $request);
-            $keys = explode('.', $key_path);
+            $keys = array_map(function($key) use ($request){
+                return $this->replaceKeyPlaceholders($key, $request);
+            }, explode('.', $rule['properties']['json_path']['key']));
             foreach($keys as $key){
                 if(isset($rows0[$key]) and !empty($rows0[$key])){
                     $rows0 = $rows0[$key];
@@ -161,8 +163,9 @@ class jsonTableAPIController extends tableAPIController{
         $rows0 = $rows2 = $resp['data']['json'];
         $keys = [];
         if(!empty($rule['properties']['json_path']['key'])){
-            $key_path = $this->replaceKeyPlaceholders($rule['properties']['json_path']['key'], $request);
-            $keys = explode('.', $key_path);
+            $keys = array_map(function($key) use ($request){
+                return $this->replaceKeyPlaceholders($key, $request);
+            }, explode('.', $rule['properties']['json_path']['key']));
             foreach($keys as $key){
                 if(isset($rows0[$key]) and !empty($rows0[$key])){
                     $rows0 = $rows0[$key];
@@ -268,8 +271,9 @@ class jsonTableAPIController extends tableAPIController{
 
         $rows0 = $resp['data']['json'];
         if(!empty($rule['properties']['json_path']['key'])){
-            $key_path = $this->replaceKeyPlaceholders($rule['properties']['json_path']['key'], $request);
-            $keys = explode('.', $key_path);
+            $keys = array_map(function($key) use ($request){
+                return $this->replaceKeyPlaceholders($key, $request);
+            }, explode('.', $rule['properties']['json_path']['key']));
             foreach($keys as $key){
                 if(isset($rows0[$key]) and !empty($rows0[$key])){
                     $rows0 = $rows0[$key];
