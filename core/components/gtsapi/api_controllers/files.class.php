@@ -1,6 +1,8 @@
 <?php
+require_once __DIR__ . '/traits/MediaSourceAccessTrait.php';
 
 class filesAPIController{
+    use MediaSourceAccessTrait;
     public $config = [];
     public $modx;
     public $pdo;
@@ -46,119 +48,6 @@ class filesAPIController{
     }
 
     /**
-     * Проверка прав доступа к файловым операциям
-     */
-    public function checkFilePermissions($action = 'read')
-    {
-        // Доступ к файлам = ДВЕ независимые проверки, обе должны пройти:
-        //
-        // 1) Доступ к САМОМУ источнику — ACL источника (modAccessMediaSource) через
-        //    $source->checkPolicy. Это scoping: какие источники вообще видит группа.
-        //    Без него любое контекстное файловое право открывало бы ВСЕ источники.
-        //    ('load' в checkPolicy спец-кейснут в true — берём 'list'/'view'/… по действию.)
-        //
-        // 2) Право на конкретную ФАЙЛОВУЮ операцию — контекстные права группы через
-        //    $modx->hasPermission. Именно так их проверяет и сам modFileMediaSource
-        //    внутри getContainerList/getObjectsInContainer (directory_list/file_list),
-        //    поэтому гейт контроллера завязан на ту же модель — без рассинхрона.
-        //    Права выдаёт политика gtsAPIFileAccess (шаблон gtsAPIFileTemplate, группа
-        //    Object) на нужный контекст нужной группе.
-        //
-        // Анонима до сюда не пускает гейт в route(). sudo (админ) проходит обе.
-        $fileMap = [
-            'list'     => 'file_list',
-            'read'     => 'file_view',  'download' => 'file_view', 'view' => 'file_view',
-            'upload'   => 'file_upload', 'create'   => 'file_create', 'update' => 'file_update',
-            'delete'   => 'file_remove', 'remove'   => 'file_remove',
-            'edit'     => 'file_update', 'save'     => 'file_update',
-            'directory_create' => 'directory_create',
-            'directory_remove' => 'directory_remove',
-            'directory_update' => 'directory_update',
-        ];
-        if (!isset($fileMap[$action])) {
-            return false;
-        }
-        // 1) доступ к источнику   2) право на файловую операцию
-        return $this->sourceAccessible() && $this->modx->hasPermission($fileMap[$action]);
-    }
-
-    /**
-     * Есть ли у текущего пользователя доступ к ЭТОМУ источнику файлов.
-     *
-     * ⚠ Нельзя полагаться на $source->checkPolicy: modFileMediaSource::findPolicy жёстко
-     * форсит контекст 'mgr', поэтому в WEB-контексте медиа-ACL источника не применяются —
-     * checkPolicy отдаёт true даже тем, кого в ACL нет. Проверяем ACL источника напрямую:
-     *   • у источника нет ACL          → открыт всем (как в MODX);
-     *   • есть ACL и группа юзера в нём → доступ;
-     *   • есть ACL, группы юзера нет    → запрет.
-     * sudo (админ) проходит всегда.
-     *
-     * @return bool
-     */
-    protected function sourceAccessible()
-    {
-        if ($this->modx->user && $this->modx->user->get('sudo')) {
-            return true;
-        }
-        $sourceId = (int)$this->source->get('id');
-        $total = $this->modx->getCount('sources.modAccessMediaSource', ['target' => $sourceId]);
-        if ($total === 0) {
-            return true; // источник без ACL — открыт
-        }
-        $groups = $this->modx->user ? $this->modx->user->getUserGroups() : [];
-        if (empty($groups)) {
-            return false;
-        }
-        return $this->modx->getCount('sources.modAccessMediaSource', [
-            'target' => $sourceId,
-            'principal_class' => 'modUserGroup',
-            'principal:IN' => $groups,
-        ]) > 0;
-    }
-
-    /**
-     * Confinement: путь обязан оставаться ВНУТРИ папки источника.
-     *
-     * Даже с аутентификацией и правами нельзя выпускать файловые операции за пределы
-     * basePath источника. Отдельная проверка нужна потому, что дефолтный «Filesystem»
-     * настроен с пустым basePath = корень сайта: без этой границы `/core/config/config.inc.php`
-     * лежит «внутри источника» и читается штатно.
-     *
-     * @param string $path относительный путь запроса (уже после sanitizePath)
-     * @return true|string true — путь безопасен; строка — текст ошибки
-     */
-    protected function guardPath($path)
-    {
-        $base = method_exists($this->source, 'getBasePath') ? $this->source->getBasePath('') : '';
-        $realBase = $base ? realpath($base) : false;
-
-        // Источник обязан иметь собственную папку. Корень сайта и всё внутри core/ —
-        // запрещены как база: иначе «внутри источника» = весь сайт.
-        $siteRoot = realpath(MODX_BASE_PATH);
-        $coreRoot = realpath(MODX_CORE_PATH);
-        if (!$realBase) {
-            // Папки просто нет на диске. Раньше этот случай отвечал «настроен
-            // небезопасно», и человек искал ошибку в правах, а надо было
-            // создать каталог.
-            return 'Папка источника файлов не найдена: ' . ($base !== '' ? $base : '(базовый путь пуст)');
-        }
-        if ($realBase === $siteRoot || ($coreRoot && strpos($realBase, $coreRoot) === 0)) {
-            return 'Источник файлов настроен небезопасно: базовый путь не должен быть корнем сайта';
-        }
-
-        // Целевой абсолютный путь. Для создания файла его ещё нет — проверяем родителя.
-        $rel = ltrim($path, '/');
-        $target = realpath($realBase . '/' . $rel);
-        if ($target === false) {
-            $target = realpath($realBase . '/' . ltrim(dirname($rel), '/'));
-        }
-        $realBaseSlash = rtrim($realBase, '/\\') . DIRECTORY_SEPARATOR;
-        if ($target === false || ($target !== rtrim($realBase, '/\\') && strpos($target, $realBaseSlash) !== 0)) {
-            return 'Путь вне папки источника';
-        }
-        return true;
-    }
-    /**
      * Инициализация MediaSource
      * 
      * @param int $sourceId ID источника медиа
@@ -166,11 +55,11 @@ class filesAPIController{
      */
     public function initializeSource($sourceId = 1) {
         $this->modx->loadClass('sources.modMediaSource');
-        $this->source = modMediaSource::getDefaultSource($this->modx, $sourceId);
+        $this->source = $this->modx->getObject('sources.modMediaSource', (int)$sourceId);
         if (!$this->source) {
             return false;
         }
-        $this->source->initialize();
+        if (!$this->source->initialize()) return false;
         $this->applySourceFileTypes();
         return true;
     }
@@ -222,6 +111,9 @@ class filesAPIController{
         if (!($this->modx->user && $this->modx->user->id > 0)) {
             return $this->error('Not api authenticated!', ['user_id' => 0]);
         }
+
+        $resp = $this->checkPermissions($rule);
+        if (empty($resp['success'])) return $resp;
 
         // Получаем ID источника медиа
         $sourceId = isset($request['source']) ? (int)$request['source'] : 1;
@@ -289,7 +181,11 @@ class filesAPIController{
         $sources = [];
         foreach ($mediaSources as $source) {
             // Проверяем права доступа
-            if (!$source->checkPolicy('list')) continue;
+            $previous = $this->source;
+            $this->source = $source;
+            $allowed = $this->checkFilePermissions('list');
+            $this->source = $previous;
+            if (!$allowed) continue;
             
             $sources[] = [
                 'id' => $source->get('id'),
@@ -412,7 +308,7 @@ class filesAPIController{
      */
     public function createDirectory($request) {
         // Проверка прав доступа
-        if (!$this->checkFilePermissions('create')) {
+        if (!$this->checkFilePermissions('directory_create')) {
             return $this->error('Нет прав доступа для создания директорий');
         }
         
@@ -425,6 +321,7 @@ class filesAPIController{
         $parent = $this->sanitizePath($request['path']);
         $__g = $this->guardPath($parent); if ($__g !== true) return $this->error($__g);
         $name = $this->sanitizeName($request['name']);
+        $__g = $this->guardPath(rtrim($parent, '/') . '/' . $name); if ($__g !== true) return $this->error($__g);
         
         // Создаем директорию
         $success = $this->source->createContainer($name, $parent);
@@ -473,6 +370,7 @@ class filesAPIController{
             && !in_array(strtolower(trim((string)$props['distributeByDate'])), ['', '0', 'false', 'no', 'off'], true);
         if ($byDate) {
             $subDir = ltrim(rtrim($path, '/') . '/' . date('Y') . '/' . date('m') . '/', '/');
+            $__g = $this->guardPath($subDir); if ($__g !== true) return $this->error($__g);
             // createContainer создаёт вложенные папки от корня источника
             $this->source->errors = array();
             $this->source->createContainer($subDir, '/');
@@ -480,6 +378,12 @@ class filesAPIController{
         }
 
         // Загружаем файлы
+        foreach ($_FILES as $upload) {
+            if (!is_string($upload['name']) || $upload['name'] !== $this->sanitizeName($upload['name'])) return $this->error('Invalid upload name');
+            $__g = $this->guardPath(rtrim($path, '/') . '/' . $upload['name']); if ($__g !== true) return $this->error($__g);
+            $target = rtrim($this->source->getBasePath(''), '/\\') . '/' . ltrim(rtrim($path, '/') . '/' . $upload['name'], '/');
+            if (file_exists($target) && !$this->checkFilePermissions('save')) return $this->error('Permission denied');
+        }
         $this->source->errors = array();
         $success = $this->source->uploadObjectsToContainer($path, $_FILES);
 
@@ -533,9 +437,11 @@ class filesAPIController{
         $path = $this->sanitizePath($request['path']);
         $__g = $this->guardPath($path); if ($__g !== true) return $this->error($__g);
         $newName = $this->sanitizeName($request['newName']);
+        $__g = $this->guardPath(dirname(rtrim($path, '/')) . '/' . $newName); if ($__g !== true) return $this->error($__g);
         
         // Определяем, является ли объект директорией
         $isDir = substr($path, -1) === '/';
+        if ($isDir && !$this->checkFilePermissions('directory_update')) return $this->error('Permission denied');
         
         // Переименовываем объект
         $success = false;
@@ -586,11 +492,22 @@ class filesAPIController{
         
         // Определяем, является ли объект директорией
         $isDir = substr($path, -1) === '/';
+        if ($isDir && !$this->checkFilePermissions('directory_remove')) return $this->error('Permission denied');
         
         // Удаляем объект
         $success = false;
         if ($isDir) {
-            $success = $this->source->removeContainer($path);
+            // MODX removeContainer expects an absolute path, unlike removeObject.
+            $base = rtrim($this->source->getBasePath(''), '/\\');
+            $directory = $base . '/' . ltrim($path, '/');
+            if (!is_dir($directory) || trim($path, '/.') === '') return $this->error('Invalid directory');
+            // Recursive removal must not follow an escaping link hidden below a safe parent.
+            $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+            foreach ($entries as $entry) {
+                $__g = $this->guardPath(substr($entry->getPathname(), strlen($base) + 1));
+                if ($__g !== true) return $this->error($__g);
+            }
+            $success = $this->source->removeContainer($directory);
         } else {
             $success = $this->source->removeObject($path);
         }
@@ -645,8 +562,7 @@ class filesAPIController{
         header('Content-Disposition: attachment; filename="' . $fileName . '"');
         header('Content-Transfer-Encoding: binary');
         header('Expires: 0');
-        header('Cache-Control: must-revalidate');
-        header('Pragma: public');
+        $this->responseCacheHeaders(true);
         header('Content-Length: ' . $fileSize);
         
         // Выводим содержимое файла
@@ -661,7 +577,7 @@ class filesAPIController{
      * @return string Санитизированный путь
      */
     protected function sanitizePath($path) {
-        return preg_replace('/[\.]{2,}/', '', htmlspecialchars($path));
+        return str_replace('\\', '/', (string)$path);
     }
     
     /**
@@ -671,11 +587,21 @@ class filesAPIController{
      * @return string Санитизированное имя
      */
     protected function sanitizeName($name) {
-        return ltrim(strip_tags(preg_replace('/[\.]{2,}/', '', htmlspecialchars($name))), '/');
+        return basename(str_replace('\\', '/', strip_tags((string)$name)));
     }
 
    
     public function success($message = "",$data = []){
+        $this->responseCacheHeaders();
+        if ($this->source && $this->privateSource()) {
+            $redact = function ($value) use (&$redact) {
+                if (!is_array($value)) return $value;
+                foreach (['path', 'pathRelative', 'url', 'image', 'thumb', 'baseUrl'] as $key) unset($value[$key]);
+                foreach ($value as $key => $child) if (is_array($child)) $value[$key] = $redact($child);
+                return $value;
+            };
+            $data = $redact($data);
+        }
         //return array('success'=>1,'message'=>$message,'data'=>$data);
         if (!headers_sent()) header("HTTP/1.1 200 OK");
         return ['success'=>1,'message'=>$message,'data'=>$data];
@@ -785,6 +711,9 @@ class filesAPIController{
         $__g = $this->guardPath($directory); if ($__g !== true) return $this->error($__g);
         $name = $this->sanitizeName($request['name']);
         $content = isset($request['content']) ? $request['content'] : '';
+        $__g = $this->guardPath(rtrim($directory, '/') . '/' . $name); if ($__g !== true) return $this->error($__g);
+        $target = rtrim($this->source->getBasePath(''), '/\\') . '/' . ltrim(rtrim($directory, '/') . '/' . $name, '/');
+        if (file_exists($target) && !$this->checkFilePermissions('save')) return $this->error('Permission denied');
         
         // Создаем файл
         $path = $this->source->createObject($directory, $name, $content);

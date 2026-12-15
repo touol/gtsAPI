@@ -894,13 +894,13 @@ class packageAPIController{
         if ($vehicle->resolve('php', ['source' => $this->config['resolvers'] . 'user_groups.resolver.php'])) {
             $this->modx->log(modX::LOG_LEVEL_INFO, 'Added resolver ' . preg_replace('#\.php$#', '', 'user_groups.resolver.php'));
         }
-        //add media_sources (свои медиаисточники пакета + id в настройку + права групп; после user_groups — нужны группы)
-        if ($vehicle->resolve('php', ['source' => $this->config['resolvers'] . 'media_sources.resolver.php'])) {
-            $this->modx->log(modX::LOG_LEVEL_INFO, 'Added resolver ' . preg_replace('#\.php$#', '', 'media_sources.resolver.php'));
-        }
         //add permissions (шаблон разрешений MODX + разрешения + политики)
         if ($vehicle->resolve('php', ['source' => $this->config['resolvers'] . 'permissions.resolver.php'])) {
             $this->modx->log(modX::LOG_LEVEL_INFO, 'Added resolver ' . preg_replace('#\.php$#', '', 'permissions.resolver.php'));
+        }
+        // Sources reference policies and groups created above, including on first install.
+        if ($vehicle->resolve('php', ['source' => $this->config['resolvers'] . 'media_sources.resolver.php'])) {
+            $this->modx->log(modX::LOG_LEVEL_INFO, 'Added resolver ' . preg_replace('#\.php$#', '', 'media_sources.resolver.php'));
         }
         //add свои резолверы пакета: core/components/<пакет>/resolvers/*.php — после штатных, по имени файла.
         // Для того, что штатными конфигами не описать (например, вычистить следы прежнего пакета при переименовании).

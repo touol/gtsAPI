@@ -1,6 +1,8 @@
 <?php
+require_once __DIR__ . '/traits/MediaSourceAccessTrait.php';
 
 class fileGalleryAPIController{
+    use MediaSourceAccessTrait;
     public $config = [];
     public $modx;
     public $pdo;
@@ -49,67 +51,6 @@ class fileGalleryAPIController{
     }
 
     /**
-     * Проверка прав доступа к файловым операциям
-     */
-    public function checkFilePermissions($action = 'read')
-    {
-        $sourceId = $this->source->get('id');
-        
-        // Проверяем, настроены ли ACL для источника медиа
-        $acls = $this->modx->getCollection('sources.modAccessMediaSource', ['target' => $sourceId]);
-        
-        if (!empty($acls)) {
-            switch ($action) {
-            
-            // Список и запись проверяем по правам группы, как files.class.php:
-            // $source->checkPolicy разрешает их любому посетителю, в том числе без входа.
-            case 'list':
-                return $this->modx->user->id > 0 && $this->modx->hasPermission('file_list');
-            case 'download':
-            case 'read':
-            case 'view':
-                return $this->source->checkPolicy('load');
-            case 'upload':
-                return $this->modx->user->id > 0 && $this->modx->hasPermission('file_upload');
-            case 'create':
-                return $this->modx->user->id > 0 && $this->modx->hasPermission('file_create');
-            case 'update':
-            case 'edit':
-                return $this->modx->user->id > 0 && $this->modx->hasPermission('file_update');
-            case 'delete':
-                return $this->modx->user->id > 0 && $this->modx->hasPermission('file_remove');
-            default:
-                return false;
-            }
-        }
-        
-        // Если права не заданы, применяем дефолтные правила
-        switch ($action) {
-            case 'list':
-                return false;
-            case 'read':
-            case 'download':
-            case 'view':
-                // Чтение доступно всем
-                return true;
-                
-            case 'upload':
-            case 'create':
-            case 'update':
-            case 'delete':
-            case 'edit':
-                // Редактирование только для группы Administrator
-                if (!$this->modx->user->isMember('Administrator')) {
-                    return false;
-                }
-                return true;
-                
-            default:
-                return false;
-        }
-    }
-
-    /**
      * Инициализация MediaSource
      */
     public function initializeSource($sourceId = null)
@@ -132,8 +73,7 @@ class fileGalleryAPIController{
             return false;
         }
         
-        $this->source->initialize();
-        return true;
+        return (bool)$this->source->initialize();
     }
 
     /**
@@ -154,15 +94,11 @@ class fileGalleryAPIController{
             return $this->error('Не удалось инициализировать источник медиа');
         }
 
-        // Без входа доступно только чтение файла по id. Список, сведения о файле и любая запись
-        // требуют того, что задано в правиле (authenticated, groups).
-        $requestAction = isset($request['action']) ? $request['action'] : '';
-        if ($method !== 'GET' || !in_array($requestAction, ['download', 'thumbnail', 'content'], true)) {
-            $resp = $this->checkPermissions($rule);
-            if (empty($resp['success'])) {
-                if (!headers_sent()) header('HTTP/1.1 401 Unauthorized');
-                return $resp;
-            }
+        // Rule restrictions apply to every action, including binary and thumbnail reads.
+        $resp = $this->checkPermissions($rule);
+        if (empty($resp['success'])) {
+            if (!headers_sent()) header('HTTP/1.1 401 Unauthorized');
+            return $resp;
         }
 
         // Обработка GET запросов
@@ -219,11 +155,16 @@ class fileGalleryAPIController{
     public function getFilesList($request)
     {
         // Проверка прав на чтение
-        if (!$this->checkFilePermissions('list')) {
-            return $this->error('Нет прав доступа для просмотра списка файлов');
+        $selected = $this->source;
+        $sources = isset($request['source']) ? [$selected] : $this->modx->getCollection('sources.modMediaSource');
+        $allowed = [];
+        foreach ($sources as $source) {
+            $this->source = $source;
+            if ($this->checkFilePermissions('list')) $allowed[] = (int)$source->get('id');
         }
-
-        $where = [];
+        $this->source = $selected;
+        if (!$allowed) return $this->error('Permission denied');
+        $where = ['source:IN' => $allowed];
         $limit = isset($request['limit']) ? (int)$request['limit'] : 20;
         $offset = isset($request['offset']) ? (int)$request['offset'] : 0;
 
@@ -271,7 +212,7 @@ class fileGalleryAPIController{
 
         $result = [];
         foreach ($files as $file) {
-            $result[] = $file->toArray();
+            $result[] = $this->fileMetadata($file);
         }
 
         return $this->success('', [
@@ -288,9 +229,6 @@ class fileGalleryAPIController{
     public function getFile($request, $id)
     {
         // Проверка прав на чтение
-        if (!$this->checkFilePermissions('read')) {
-            return $this->error('Нет прав доступа для просмотра файла');
-        }
 
         if (!$id) {
             return $this->error('ID файла не указан');
@@ -302,7 +240,9 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
-        return $this->success('', $file->toArray());
+        if (!$this->authorizeFile($file, 'read')) return $this->error('Permission denied');
+
+        return $this->success('', $this->fileMetadata($file));
     }
 
     /**
@@ -310,6 +250,7 @@ class fileGalleryAPIController{
      */
     public function uploadFile($request)
     {
+        if (isset($request['class']) && strcasecmp($request['class'], 'gsDocRevision') === 0) return $this->error('Reserved file owner');
         // Проверка прав на загрузку
         if (!$this->checkFilePermissions('upload')) {
             return $this->error('Нет прав доступа для загрузки файлов');
@@ -395,6 +336,7 @@ class fileGalleryAPIController{
         
         // Определяем путь загрузки в зависимости от класса объекта
         $uploadPath = $this->getUploadPath($request);
+        if ($this->guardPath($uploadPath . $fileName) !== true) return $this->error('Invalid upload path');
 
         // Читаем содержимое временного файла
         $fileContent = file_get_contents($fileData['tmp_name']);
@@ -448,11 +390,11 @@ class fileGalleryAPIController{
         }
 
         // Генерация миниатюр для изображений
-        if ($file->isImage()) {
+        if ($file->isImage() && $this->checkFilePermissions('create') && $this->checkFilePermissions('delete')) {
             $file->generateThumbnails();
         }
 
-        return $this->success('Файл успешно загружен', $file->toArray());
+        return $this->success('Файл успешно загружен', $this->fileMetadata($file));
     }
 
     /**
@@ -460,6 +402,7 @@ class fileGalleryAPIController{
      */
     public function attachFile($request)
     {
+        if (isset($request['class']) && strcasecmp($request['class'], 'gsDocRevision') === 0) return $this->error('Reserved file owner');
         if (!isset($request['file_id']) || !isset($request['parent']) || !isset($request['class'])) {
             return $this->error('Не указаны обязательные параметры');
         }
@@ -470,6 +413,7 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'update')) return $this->error('Permission denied');
         $file->set('parent', (int)$request['parent']);
         $file->set('class', $request['class']);
         if (isset($request['list'])) {
@@ -477,7 +421,7 @@ class fileGalleryAPIController{
         }
 
         if ($file->save()) {
-            return $this->success('Файл успешно привязан', $file->toArray());
+            return $this->success('Файл успешно привязан', $this->fileMetadata($file));
         } else {
             return $this->error('Ошибка привязки файла');
         }
@@ -498,12 +442,13 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'update')) return $this->error('Permission denied');
         $file->set('parent', 0);
         $file->set('class', 'modResource');
         $file->set('list', 'default');
 
         if ($file->save()) {
-            return $this->success('Файл успешно отвязан', $file->toArray());
+            return $this->success('Файл успешно отвязан', $this->fileMetadata($file));
         } else {
             return $this->error('Ошибка отвязки файла');
         }
@@ -514,10 +459,8 @@ class fileGalleryAPIController{
      */
     public function updateFile($request, $id)
     {
+        if (isset($request['class']) && strcasecmp($request['class'], 'gsDocRevision') === 0) return $this->error('Reserved file owner');
         // Проверка прав на редактирование
-        if (!$this->checkFilePermissions('update')) {
-            return $this->error('Нет прав доступа для редактирования файлов');
-        }
 
         if (!$id) {
             return $this->error('ID файла не указан');
@@ -529,6 +472,7 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'update')) return $this->error('Permission denied');
         // Обновляемые поля
         $allowedFields = ['name', 'description', 'active', 'rank', 'class', 'parent', 'list'];
         foreach ($allowedFields as $field) {
@@ -538,7 +482,7 @@ class fileGalleryAPIController{
         }
 
         if ($file->save()) {
-            return $this->success('Информация о файле обновлена', $file->toArray());
+            return $this->success('Информация о файле обновлена', $this->fileMetadata($file));
         } else {
             return $this->error('Ошибка обновления файла');
         }
@@ -550,9 +494,6 @@ class fileGalleryAPIController{
     public function deleteFile($request, $id)
     {
         // Проверка прав на удаление
-        if (!$this->checkFilePermissions('delete')) {
-            return $this->error('Нет прав доступа для удаления файлов');
-        }
 
         if (!$id) {
             return $this->error('ID файла не указан');
@@ -564,6 +505,7 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'delete')) return $this->error('Permission denied');
         if ($file->remove()) {
             return $this->success('Файл успешно удален');
         } else {
@@ -577,9 +519,6 @@ class fileGalleryAPIController{
     public function downloadFile($request, $id)
     {
         // Проверка прав на скачивание
-        if (!$this->checkFilePermissions('download')) {
-            return $this->error('Нет прав доступа для скачивания файлов');
-        }
 
         if (!$id) {
             return $this->error('ID файла не указан');
@@ -591,7 +530,8 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
-        if (!$file->initialized()) {
+        if (!$this->authorizeFile($file, 'download')) return $this->error('Permission denied');
+        if ($file->initialized() !== true) {
             return $this->error('Ошибка инициализации источника медиа');
         }
 
@@ -613,8 +553,7 @@ class fileGalleryAPIController{
         header('Content-Disposition: attachment; filename="' . $fileName . '"');
         header('Content-Transfer-Encoding: binary');
         header('Expires: 0');
-        header('Cache-Control: must-revalidate');
-        header('Pragma: public');
+        $this->responseCacheHeaders(true);
         header('Content-Length: ' . $fileSize);
 
         echo $fileArray['content'];
@@ -636,7 +575,8 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
-        if (!$file->initialized()) {
+        if (!$this->authorizeFile($file, 'read')) return $this->error('Permission denied');
+        if ($file->initialized() !== true) {
             return $this->error('Ошибка инициализации источника медиа');
         }
 
@@ -651,7 +591,7 @@ class fileGalleryAPIController{
         return $this->success('', [
             'content' => $fileArray['content'],
             'name' => $file->get('name'),
-            'path' => $filePath,
+            'path' => $this->privateSource() ? '' : $filePath,
             'size' => strlen($fileArray['content']),
             'mime' => $file->get('mime')
         ]);
@@ -672,9 +612,10 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'read')) return $this->error('Permission denied');
         return $this->success('', [
-            'thumbnail_url' => $file->get('thumbnail_url'),
-            'full_url' => $file->get('full_url'),
+            'thumbnail_url' => $this->privateSource() ? '' : $file->get('thumbnail_url'),
+            'full_url' => $this->privateSource() ? '' : $file->get('full_url'),
             'is_image' => $file->isImage()
         ]);
     }
@@ -694,6 +635,7 @@ class fileGalleryAPIController{
             return $this->error('Файл не найден');
         }
 
+        if (!$this->authorizeFile($file, 'update') || !$this->checkFilePermissions('create') || !$this->checkFilePermissions('delete')) return $this->error('Permission denied');
         if ($file->generateThumbnails()) {
             return $this->success('Миниатюры успешно созданы');
         } else {
@@ -816,8 +758,27 @@ class fileGalleryAPIController{
         }
     }
 
+    protected function authorizeFile($file, $action)
+    {
+        if (!in_array($action, ['read', 'download'], true) && strcasecmp((string)$file->get('class'), 'gsDocRevision') === 0) return false;
+        $source = (int)$file->get('source');
+        if (!$source || !$this->initializeSource($source) || !$this->checkFilePermissions($action)) return false;
+        if ($this->guardPath($file->get('path') . $file->get('file')) !== true) return false;
+        if (in_array($action, ['update', 'delete'], true) && !$file->get('child')) {
+            $children = $this->modx->getCollection('gtsAPIFile', [
+                'parent' => $file->get('id'), 'parent0' => $file->get('parent0'),
+                'class' => $file->get('class'), 'child' => 1,
+            ]);
+            foreach ($children as $child) {
+                if ((int)$child->get('source') !== $source || $this->guardPath($child->get('path') . $child->get('file')) !== true) return false;
+            }
+        }
+        return true;
+    }
+
     public function success($message = "", $data = [])
     {
+        $this->responseCacheHeaders();
         if (!headers_sent()) header("HTTP/1.1 200 OK");
         return ['success' => 1, 'message' => $message, 'data' => $data];
     }

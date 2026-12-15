@@ -16,7 +16,9 @@ trait TableFieldsTrait
             $fields = isset($rule['properties']['fields']) ? $rule['properties']['fields'] : [];
         }
         
-        $gtsAPIFieldTableCount = $this->modx->getCount('gtsAPIFieldTable', ['name_table' => $rule['table'], 'add_table' => 1]);
+        // Представление может использовать те же группы полей, что и основная таблица.
+        $fieldTable = $rule['properties']['field_table'] ?? $rule['table'];
+        $gtsAPIFieldTableCount = $this->modx->getCount('gtsAPIFieldTable', ['name_table' => $fieldTable, 'add_table' => 1]);
         if ($gtsAPIFieldTableCount == 0) {
             $rule['properties']['fields'] = $this->resolveMediaSources($fields);
             return $rule;
@@ -26,7 +28,7 @@ trait TableFieldsTrait
             $this->modx->addPackage('gtsshop', $this->modx->getOption('core_path') . 'components/gtsshop/model/');
         }
 
-        $gtsAPIFieldTables = $this->modx->getIterator('gtsAPIFieldTable', ['name_table' => $rule['table'], 'add_table' => 1]);
+        $gtsAPIFieldTables = $this->modx->getIterator('gtsAPIFieldTable', ['name_table' => $fieldTable, 'add_table' => 1]);
         $addFields = [];
         $addFieldsToSelect = []; // Массив для хранения полей, которые нужно добавить в select
         foreach ($gtsAPIFieldTables as $gtsAPIFieldTable) {
@@ -132,7 +134,10 @@ trait TableFieldsTrait
                 }
             }
         }
-        if (empty($addFields)) return $fields;
+        if (empty($addFields)) {
+            $rule['properties']['fields'] = $this->resolveMediaSources($fields);
+            return $rule;
+        }
         $keys = [];
         
         foreach ($addFields as $k => $addField) {
@@ -315,7 +320,7 @@ trait TableFieldsTrait
         }
         foreach ($fields as $k => $v) {
             if (isset($v['default'])) {
-                if ($v['default'] == 'user_id') $fields[$k]['default'] = $this->modx->user->id;
+                if ($v['default'] === 'user_id') $fields[$k]['default'] = $this->modx->user->id;
                 if ($v['type'] == 'date') $fields[$k]['default'] = date('Y-m-d', strtotime($v['default']));
             }
             if (isset($v['readonly']) and is_array($v['readonly'])) {
