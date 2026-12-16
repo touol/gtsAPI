@@ -593,7 +593,9 @@ class filesAPIController{
    
     public function success($message = "",$data = []){
         $this->responseCacheHeaders();
-        if ($this->source && $this->privateSource()) {
+        // PVTables stores the URL of ordinary web uploads, even with a source ACL.
+        // Keep no-store headers and never expose private storage or gsDoc paths.
+        if ($this->source && $this->privateSource() && !$this->canReturnUploadUrl()) {
             $redact = function ($value) use (&$redact) {
                 if (!is_array($value)) return $value;
                 foreach (['path', 'pathRelative', 'url', 'image', 'thumb', 'baseUrl'] as $key) unset($value[$key]);
@@ -605,6 +607,13 @@ class filesAPIController{
         //return array('success'=>1,'message'=>$message,'data'=>$data);
         if (!headers_sent()) header("HTTP/1.1 200 OK");
         return ['success'=>1,'message'=>$message,'data'=>$data];
+    }
+
+    protected function canReturnUploadUrl() {
+        if ($this->ownerManagedSource() || !$this->checkFilePermissions('view')) return false;
+        $uploads = realpath(MODX_BASE_PATH . 'assets/uploads');
+        $base = realpath($this->source->getBasePath(''));
+        return $uploads && $base && strpos($base, $uploads . DIRECTORY_SEPARATOR) === 0;
     }
     public function error($message = "",$data = []){
         return ['success'=>0,'message'=>$message,'data'=>$data];

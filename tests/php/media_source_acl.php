@@ -126,6 +126,21 @@ try {
     }
     $files->source = $m->sources[2];
     $check($files->checkFilePermissions('upload'), 'writer upload allowed');
+    mkdir(MODX_BASE_PATH . 'assets'); mkdir(MODX_BASE_PATH . 'assets/uploads');
+    $uploads = MODX_BASE_PATH . 'assets/uploads/schet'; mkdir($uploads);
+    try {
+        $files->source = clone $m->sources[2];
+        $files->source->data['base'] = $uploads;
+        $files->source->data['policies']['sources.modAccessMediaSource'][2][0]['policy'] = ['view' => true, 'list' => true, 'create' => true];
+        $url = '/assets/uploads/schet/2026/12/photo.jpg';
+        $check($files->checkFilePermissions('upload') && !$files->checkFilePermissions('save'), 'append only photo policy');
+        $check(($files->success('', ['url' => $url])['data']['url'] ?? null) === $url, 'PVTables gets final photo URL');
+        $files->source->data['name'] = 'gsdoc_documents';
+        $check(!isset($files->success('', ['url' => $url])['data']['url']), 'gsDoc hidden even in uploads');
+    } finally {
+        $files->source = $m->sources[2];
+        rmdir($uploads); rmdir(MODX_BASE_PATH . 'assets/uploads'); rmdir(MODX_BASE_PATH . 'assets');
+    }
     $check($files->checkFilePermissions('download'), 'writer download allowed');
     $files->source = $m->sources[2];
     foreach (['docs/a.txt', 'new/deep/a.txt', '/docs/a.txt'] as $path) $check($files->guard($path) === true, "private outside webroot allowed $path");
