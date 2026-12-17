@@ -298,7 +298,16 @@ trait TableAutocompleteTrait
                             // Сначала загружаем главный автокомплит — в его строках находятся
                             // значения search-полей (search keys — это поля целевой таблицы,
                             // не родительской).
-                            $autocompleteResult = $this->autocomplete($autocomplete, $rows0);
+                            // При чтении таблицы нужны только выбранные записи, не первая страница поиска.
+                            $hasIds = false;
+                            foreach ($rows0 as $row) {
+                                if ((int)($row[$field] ?? 0) > 0) {
+                                    $hasIds = true;
+                                    break;
+                                }
+                            }
+                            $autocompleteResult = $hasIds ? $this->autocomplete($autocomplete, $rows0)
+                                : array_merge($autocomplete, ['rows' => [], 'total' => 0]);
 
                             $searchFieldsData = [];
                             foreach ($desc['search'] as $searchFieldKey => $searchFieldConfig) {
@@ -321,7 +330,10 @@ trait TableAutocompleteTrait
                                         $fakeRows[] = [$searchFieldKey => $acRow[$searchFieldKey]];
                                     }
                                 }
-                                if (!empty($fakeRows)) {
+                                // Справочник поиска с default_row не сужаем до периода чужих строк.
+                                if (!empty($searchFieldConfig['default_row']) && isset($searchAutocomplete['limit']) && (int)$searchAutocomplete['limit'] === 0) {
+                                    $searchFieldsData[$searchFieldKey] = $this->autocomplete($searchAutocomplete, []);
+                                } elseif (!empty($fakeRows)) {
                                     $searchFieldsData[$searchFieldKey] = $this->autocomplete($searchAutocomplete, $fakeRows);
                                 }
                             }
@@ -442,7 +454,7 @@ trait TableAutocompleteTrait
         }
         $default = '';
         if (isset($autocomplete['default_row']) and is_array($autocomplete['default_row'])) {
-            if ($obj = $this->modx->getObject($rule['class'], $autocomplete['default_row'])) {
+            if ($obj = $this->modx->getObject($autocomplete['class'], $autocomplete['default_row'])) {
                 $autocomplete['default_value'] = $obj->id;
             }
         }
